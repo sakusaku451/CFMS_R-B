@@ -1,0 +1,177 @@
+Sub ColorAndCombineCharts()
+
+    Dim ws As Worksheet
+    Dim co As ChartObject
+    Dim s As Series
+    Dim colors As Variant
+    Dim idx As Long
+    Dim clr As Long
+
+    Dim wsCombined As Worksheet
+    Dim combinedSheetName As String
+    Dim lastRow As Long
+    Dim r As Long
+    Dim minRow As Long
+    Dim minVal As Double
+    Dim chtDownCombined As ChartObject
+    Dim chtUpCombined As ChartObject
+    Dim newSeries As Series
+    Dim tempLabel As String
+    Dim existingCo As ChartObject
+    Dim hasChartDown As Boolean
+
+    combinedSheetName = "重ね合わせグラフ"
+
+    ' 既存の「重ね合わせグラフ」シートがあれば先に削除しておく
+    On Error Resume Next
+    Application.DisplayAlerts = False
+    ThisWorkbook.Worksheets(combinedSheetName).Delete
+    Application.DisplayAlerts = True
+    On Error GoTo 0
+
+    '========================================
+    '① 各データシートのグラフに、シート順で色を設定
+    '========================================
+    ' 1番目:黒、2番目:紫、3番目:青、4番目:水色、5番目:緑、6番目:黄色、7番目:オレンジ、8番目:赤
+    colors = Array(RGB(0, 0, 0), RGB(112, 48, 160), RGB(0, 0, 255), RGB(0, 176, 240), _
+                   RGB(0, 176, 80), RGB(255, 255, 0), RGB(255, 192, 0), RGB(255, 0, 0))
+
+    idx = 0
+    For Each ws In ThisWorkbook.Worksheets
+
+        hasChartDown = False
+        On Error Resume Next
+        Set existingCo = ws.ChartObjects("ChartDown")
+        On Error GoTo 0
+        If Not existingCo Is Nothing Then hasChartDown = True
+        Set existingCo = Nothing
+
+        If hasChartDown Then
+
+            If idx > UBound(colors) Then
+                MsgBox ws.Name & " は9番目以降のシートのため、色が8色分しか用意されていません。", vbExclamation
+                Exit Sub
+            End If
+
+            clr = colors(idx)
+
+            For Each co In ws.ChartObjects
+                For Each s In co.Chart.SeriesCollection
+                    s.Format.Line.ForeColor.RGB = clr
+                    If s.MarkerStyle <> xlMarkerStyleNone Then
+                        s.MarkerForegroundColor = clr
+                        s.MarkerBackgroundColor = clr
+                    End If
+                Next s
+            Next co
+
+            idx = idx + 1
+
+        End If
+
+    Next ws
+
+    '========================================
+    '② 下降・上昇の重ね合わせグラフを新しいシートに作成
+    '========================================
+    Set wsCombined = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    wsCombined.Name = combinedSheetName
+
+    Set chtDownCombined = wsCombined.ChartObjects.Add(Left:=10, Top:=10, Width:=500, Height:=350)
+    chtDownCombined.Name = "ChartDownCombined"
+    With chtDownCombined.Chart
+        .ChartType = xlXYScatterLines
+        .HasLegend = True
+        .HasTitle = True
+        .ChartTitle.Text = "抵抗率 vs 磁場(下降、全シート重ね合わせ)"
+    End With
+
+    Set chtUpCombined = wsCombined.ChartObjects.Add(Left:=10, Top:=370, Width:=500, Height:=350)
+    chtUpCombined.Name = "ChartUpCombined"
+    With chtUpCombined.Chart
+        .ChartType = xlXYScatterLines
+        .HasLegend = True
+        .HasTitle = True
+        .ChartTitle.Text = "抵抗率 vs 磁場(上昇、全シート重ね合わせ)"
+    End With
+
+    For Each ws In ThisWorkbook.Worksheets
+
+        If ws.Name <> combinedSheetName Then
+
+            hasChartDown = False
+            On Error Resume Next
+            Set existingCo = ws.ChartObjects("ChartDown")
+            On Error GoTo 0
+            If Not existingCo Is Nothing Then hasChartDown = True
+            Set existingCo = Nothing
+
+            If hasChartDown Then
+
+                lastRow = ws.Cells(ws.Rows.Count, "A").End(xlUp).Row
+
+                minVal = ws.Cells(2, "K").Value
+                minRow = 2
+                For r = 3 To lastRow
+                    If ws.Cells(r, "K").Value < minVal Then
+                        minVal = ws.Cells(r, "K").Value
+                        minRow = r
+                    End If
+                Next r
+
+                clr = ws.ChartObjects("ChartDown").Chart.SeriesCollection(1).Format.Line.ForeColor.RGB
+
+                ' U2の値を小数点第2位までに丸めて"K"を付ける
+                If IsNumeric(ws.Range("U2").Value) Then
+                    tempLabel = Format(ws.Range("U2").Value, "0.00") & "K"
+                Else
+                    tempLabel = ws.Name
+                End If
+
+                chtDownCombined.Chart.SeriesCollection.NewSeries
+                Set newSeries = chtDownCombined.Chart.SeriesCollection(chtDownCombined.Chart.SeriesCollection.Count)
+                With newSeries
+                    .XValues = ws.Range(ws.Cells(2, "K"), ws.Cells(minRow, "K"))
+                    .Values = ws.Range(ws.Cells(2, "L"), ws.Cells(minRow, "L"))
+                    .Name = tempLabel
+                    .MarkerStyle = xlMarkerStyleNone
+                    .Format.Line.Visible = msoTrue
+                    .Format.Line.ForeColor.RGB = clr
+                    .Format.Line.Weight = 2
+                End With
+
+                chtUpCombined.Chart.SeriesCollection.NewSeries
+                Set newSeries = chtUpCombined.Chart.SeriesCollection(chtUpCombined.Chart.SeriesCollection.Count)
+                With newSeries
+                    .XValues = ws.Range(ws.Cells(minRow, "K"), ws.Cells(lastRow, "K"))
+                    .Values = ws.Range(ws.Cells(minRow, "L"), ws.Cells(lastRow, "L"))
+                    .Name = tempLabel
+                    .MarkerStyle = xlMarkerStyleNone
+                    .Format.Line.Visible = msoTrue
+                    .Format.Line.ForeColor.RGB = clr
+                    .Format.Line.Weight = 2
+                End With
+
+            End If
+
+        End If
+
+    Next ws
+
+    With chtDownCombined.Chart
+        .Axes(xlCategory).HasTitle = True
+        .Axes(xlCategory).AxisTitle.Text = "B (T)"
+        .Axes(xlValue).HasTitle = True
+        .Axes(xlValue).AxisTitle.Text = "ρ (mΩ･cm)"
+    End With
+
+    With chtUpCombined.Chart
+        .Axes(xlCategory).HasTitle = True
+        .Axes(xlCategory).AxisTitle.Text = "B (T)"
+        .Axes(xlValue).HasTitle = True
+        .Axes(xlValue).AxisTitle.Text = "ρ (mΩ･cm)"
+    End With
+
+    MsgBox "色の設定と重ね合わせグラフの作成が完了しました。", vbInformation
+
+End Sub
