@@ -1,0 +1,168 @@
+Sub ProcessAllSheetsAndCharts()
+
+    Dim ws As Worksheet
+    Dim keepHeaders As Variant
+    Dim lastCol As Long
+    Dim lastRow As Long
+    Dim col As Long
+    Dim r As Long
+    Dim headerValue As String
+    Dim isKeep As Boolean
+    Dim i As Long
+    Dim minRow As Long
+    Dim minVal As Double
+    Dim cMinRow As Long
+    Dim cMaxRow As Long
+    Dim cMinVal As Double
+    Dim cMaxVal As Double
+    Dim chtDown As ChartObject
+    Dim chtUp As ChartObject
+    Dim chtAC As ChartObject
+    Dim firstSheetName As String
+
+    keepHeaders = Array("B_digital_(T)", "R_nv", "sensor_B_(K)")
+
+    ' 一番左(1枚目)のシート名を取得
+    firstSheetName = ThisWorkbook.Worksheets(1).Name
+
+    For Each ws In ThisWorkbook.Worksheets
+
+        '① 指定ヘッダー以外の列を削除
+        lastCol = ws.Cells(1, ws.Columns.Count).End(xlToLeft).Column
+        For col = lastCol To 1 Step -1
+            headerValue = Trim(ws.Cells(1, col).Value)
+            isKeep = False
+            For i = LBound(keepHeaders) To UBound(keepHeaders)
+                If headerValue = keepHeaders(i) Then
+                    isKeep = True
+                    Exit For
+                End If
+            Next i
+            If Not isKeep Then
+                ws.Columns(col).Delete
+            End If
+        Next col
+
+        lastRow = ws.Cells(ws.Rows.Count, "A").End(xlUp).Row
+
+        '② E~I列のヘッダー(各シートに記入)
+        ws.Range("E1").Value = "縦幅(cm)"
+        ws.Range("F1").Value = "横(cm)"
+        ws.Range("G1").Value = "断面積S(cm^2)"
+        ws.Range("H1").Value = "長さL(cm)"
+        ws.Range("I1").Value = "S/L"
+
+        '③ 断面積とS/Lの計算(各シートの2行目)
+        ws.Range("G2").Formula = "=E2*F2"
+        ws.Range("I2").Formula = "=G2/H2"
+
+        '④ K列にB_digital_(T)(A列)を数式で複製
+        For r = 1 To lastRow
+            ws.Cells(r, "K").Formula = "=A" & r
+        Next r
+
+        '⑤ L列に抵抗率を計算
+        ' B列・L列はそのシート自身のものを使うが、S/L(I2)だけは1枚目シートの値を参照
+        ws.Range("L1").Value = "抵抗率 (mΩ･cm)"
+        For r = 2 To lastRow
+            ws.Cells(r, "L").Formula = "=B" & r & "*10^3*'" & firstSheetName & "'!$I$2"
+        Next r
+
+        '⑥ K列の最小値(折り返し点)の行を探す(データは2行目から)
+        minVal = ws.Cells(2, "K").Value
+        minRow = 2
+        For r = 3 To lastRow
+            If ws.Cells(r, "K").Value < minVal Then
+                minVal = ws.Cells(r, "K").Value
+                minRow = r
+            End If
+        Next r
+
+        ' 既存の同名グラフがあれば削除(再実行時の重複防止)
+        On Error Resume Next
+        ws.ChartObjects("ChartDown").Delete
+        ws.ChartObjects("ChartUp").Delete
+        ws.ChartObjects("ChartAC").Delete
+        On Error GoTo 0
+
+        '⑦ 下降区間グラフ(2行目~折り返し行)
+        Set chtDown = ws.ChartObjects.Add(Left:=600, Top:=10, Width:=400, Height:=300)
+        chtDown.Name = "ChartDown"
+        With chtDown.Chart
+            .ChartType = xlXYScatterLines
+            .SeriesCollection.NewSeries
+            With .SeriesCollection(1)
+                .XValues = ws.Range(ws.Cells(2, "K"), ws.Cells(minRow, "K"))
+                .Values = ws.Range(ws.Cells(2, "L"), ws.Cells(minRow, "L"))
+                .Name = "下降(磁場減少)"
+            End With
+            .HasTitle = True
+            .ChartTitle.Text = ws.Name & " 抵抗率 vs 磁場(下降)"
+            .Axes(xlCategory).HasTitle = True
+            .Axes(xlCategory).AxisTitle.Text = "B (T)"
+            .Axes(xlValue).HasTitle = True
+            .Axes(xlValue).AxisTitle.Text = "ρ (mΩ･cm)"
+        End With
+
+        '⑧ 上昇区間グラフ(折り返し行~最終行)
+        Set chtUp = ws.ChartObjects.Add(Left:=600, Top:=320, Width:=400, Height:=300)
+        chtUp.Name = "ChartUp"
+        With chtUp.Chart
+            .ChartType = xlXYScatterLines
+            .SeriesCollection.NewSeries
+            With .SeriesCollection(1)
+                .XValues = ws.Range(ws.Cells(minRow, "K"), ws.Cells(lastRow, "K"))
+                .Values = ws.Range(ws.Cells(minRow, "L"), ws.Cells(lastRow, "L"))
+                .Name = "上昇(磁場増加)"
+            End With
+            .HasTitle = True
+            .ChartTitle.Text = ws.Name & " 抵抗率 vs 磁場(上昇)"
+            .Axes(xlCategory).HasTitle = True
+            .Axes(xlCategory).AxisTitle.Text = "B (T)"
+            .Axes(xlValue).HasTitle = True
+            .Axes(xlValue).AxisTitle.Text = "ρ (mΩ･cm)"
+        End With
+
+        '⑨ 確認用グラフ:A列(横軸)とC列(縦軸)、全データ
+        Set chtAC = ws.ChartObjects.Add(Left:=600, Top:=630, Width:=400, Height:=300)
+        chtAC.Name = "ChartAC"
+        With chtAC.Chart
+            .ChartType = xlXYScatterLines
+            .SeriesCollection.NewSeries
+            With .SeriesCollection(1)
+                .XValues = ws.Range(ws.Cells(2, "A"), ws.Cells(lastRow, "A"))
+                .Values = ws.Range(ws.Cells(2, "C"), ws.Cells(lastRow, "C"))
+                .Name = "確認用(A列 vs C列)"
+            End With
+            .HasTitle = True
+            .ChartTitle.Text = ws.Name & " 確認用(B_digital_(T) vs sensor_B_(K))"
+            .Axes(xlCategory).HasTitle = True
+            .Axes(xlCategory).AxisTitle.Text = "B_digital_(T)"
+            .Axes(xlValue).HasTitle = True
+            .Axes(xlValue).AxisTitle.Text = "sensor_B_(K)"
+        End With
+
+        '⑩ U列に平均温度を計算(C列の最大値・最小値のセルを使った数式)
+        cMinVal = ws.Cells(2, "C").Value
+        cMaxVal = ws.Cells(2, "C").Value
+        cMinRow = 2
+        cMaxRow = 2
+        For r = 3 To lastRow
+            If ws.Cells(r, "C").Value < cMinVal Then
+                cMinVal = ws.Cells(r, "C").Value
+                cMinRow = r
+            End If
+            If ws.Cells(r, "C").Value > cMaxVal Then
+                cMaxVal = ws.Cells(r, "C").Value
+                cMaxRow = r
+            End If
+        Next r
+
+        ws.Range("U1").Value = "平均温度"
+        ws.Range("U2").Formula = "=(C" & cMinRow & "+C" & cMaxRow & ")/2"
+
+    Next ws
+
+    MsgBox "処理が完了しました", vbInformation
+
+End Sub
