@@ -1,0 +1,46 @@
+Sub ColorChartsBySheetOrder()
+
+    Dim ws As Worksheet
+    Dim co As ChartObject
+    Dim s As Series
+    Dim colors As Variant
+    Dim idx As Long
+    Dim clr As Long
+
+    ' 黒、紫、青、水色、緑、黄色、オレンジ、赤の順
+    colors = Array(RGB(0, 0, 0), _          ' 黒
+                    RGB(112, 48, 160), _    ' 紫
+                    RGB(0, 0, 255), _       ' 青
+                    RGB(0, 176, 240), _     ' 水色
+                    RGB(0, 176, 80), _      ' 緑
+                    RGB(255, 255, 0), _     ' 黄色
+                    RGB(255, 192, 0), _     ' オレンジ
+                    RGB(255, 0, 0))         ' 赤
+
+    idx = 0
+    For Each ws In ThisWorkbook.Worksheets
+
+        If idx > UBound(colors) Then
+            MsgBox ws.Name & " は9番目以降のシートのため、色が8色分しか用意されていません。", vbExclamation
+            Exit Sub
+        End If
+
+        clr = colors(idx)
+
+        For Each co In ws.ChartObjects
+            For Each s In co.Chart.SeriesCollection
+                s.Format.Line.ForeColor.RGB = clr
+                If s.MarkerStyle <> xlMarkerStyleNone Then
+                    s.MarkerForegroundColor = clr
+                    s.MarkerBackgroundColor = clr
+                End If
+            Next s
+        Next co
+
+        idx = idx + 1
+
+    Next ws
+
+    MsgBox "グラフの色を設定しました。", vbInformation
+
+End Sub
