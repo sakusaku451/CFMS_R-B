@@ -5,15 +5,20 @@ Option Explicit
 ' ============================================================
 
 Public Sub FormatScatterChart(cht As Chart, xLabel As String, yLabel As String, _
-                               Optional axisNumberFormat As String = "0.0", _
+                               Optional xNumberFormat As String = "0.0", _
+                               Optional yNumberFormat As String = "0.00", _
                                Optional fitXAxisToData As Boolean = True, _
                                Optional lineWeight As Double = 2, _
-                               Optional lineColor As Long = 0)
+                               Optional lineColor As Long = 0, _
+                               Optional xMajorUnit As Double = 0, _
+                               Optional yMajorUnit As Double = 0)
 
     Dim s As Series
     Dim axX As Axis
     Dim axY As Axis
     Dim multiSeries As Boolean
+    Dim existingColor As Long
+    Dim hasExistingColor As Boolean
 
     Set axX = cht.Axes(xlCategory, xlPrimary)
     Set axY = cht.Axes(xlValue, xlPrimary)
@@ -24,14 +29,41 @@ Public Sub FormatScatterChart(cht As Chart, xLabel As String, yLabel As String, 
         .HasTitle = False
         .HasLegend = multiSeries   ' 系列が複数ある(重ね合わせ)グラフだけ凡例を表示
 
+        If multiSeries Then
+            With .Legend.Font
+                .Name = "Arial"
+                .Size = 16
+            End With
+        End If
+
         For Each s In .SeriesCollection
-            s.MarkerStyle = xlMarkerStyleNone
-            s.Format.Line.Visible = msoTrue
-            s.Format.Line.Weight = lineWeight
-            ' 系列が1本だけのグラフは指定色(既定:黒)に統一する。
-            ' 複数系列(重ね合わせグラフ)は既存の色をそのまま残す。
             If Not multiSeries Then
-                s.Format.Line.ForeColor.RGB = lineColor
+                ' 系列が1本だけのグラフは、既存の色があればそれを尊重し、なければ指定色(既定:黒)にする
+                hasExistingColor = False
+                On Error Resume Next
+                If s.MarkerStyle <> xlMarkerStyleNone Then
+                    existingColor = s.MarkerForegroundColor
+                    If existingColor <> xlAutomatic Then hasExistingColor = True
+                End If
+                If Not hasExistingColor Then
+                    existingColor = s.Format.Line.ForeColor.RGB
+                    hasExistingColor = True
+                End If
+                On Error GoTo 0
+
+                s.MarkerStyle = xlMarkerStyleNone
+                s.Format.Line.Visible = msoTrue
+                s.Format.Line.Weight = lineWeight
+                If hasExistingColor Then
+                    s.Format.Line.ForeColor.RGB = existingColor
+                Else
+                    s.Format.Line.ForeColor.RGB = lineColor
+                End If
+            Else
+                ' 複数系列(重ね合わせグラフ)は既存の色をそのまま残す
+                s.MarkerStyle = xlMarkerStyleNone
+                s.Format.Line.Visible = msoTrue
+                s.Format.Line.Weight = lineWeight
             End If
         Next s
 
@@ -46,8 +78,10 @@ Public Sub FormatScatterChart(cht As Chart, xLabel As String, yLabel As String, 
         axX.Format.Line.Visible = msoFalse
         axY.Format.Line.Visible = msoFalse
 
-        axX.TickLabels.NumberFormat = axisNumberFormat
-        axY.TickLabels.NumberFormat = axisNumberFormat
+        axX.TickLabels.NumberFormatLinked = False
+        axY.TickLabels.NumberFormatLinked = False
+        axX.TickLabels.NumberFormat = xNumberFormat
+        axY.TickLabels.NumberFormat = yNumberFormat
 
         With axX.TickLabels.Font
             .Bold = False
@@ -86,18 +120,31 @@ Public Sub FormatScatterChart(cht As Chart, xLabel As String, yLabel As String, 
 
             For Each s In .SeriesCollection
                 xv = s.XValues
-                For i = LBound(xv) To UBound(xv)
-                    If IsNumeric(xv(i)) Then
+                If IsArray(xv) Then
+                    For i = LBound(xv) To UBound(xv)
+                        If IsNumeric(xv(i)) Then
+                            If Not gotValue Then
+                                xMin = xv(i)
+                                xMax = xv(i)
+                                gotValue = True
+                            Else
+                                If xv(i) < xMin Then xMin = xv(i)
+                                If xv(i) > xMax Then xMax = xv(i)
+                            End If
+                        End If
+                    Next i
+                Else
+                    If IsNumeric(xv) Then
                         If Not gotValue Then
-                            xMin = xv(i)
-                            xMax = xv(i)
+                            xMin = xv
+                            xMax = xv
                             gotValue = True
                         Else
-                            If xv(i) < xMin Then xMin = xv(i)
-                            If xv(i) > xMax Then xMax = xv(i)
+                            If xv < xMin Then xMin = xv
+                            If xv > xMax Then xMax = xv
                         End If
                     End If
-                Next i
+                End If
             Next s
 
             If gotValue And xMax > xMin Then
@@ -106,9 +153,17 @@ Public Sub FormatScatterChart(cht As Chart, xLabel As String, yLabel As String, 
             End If
         End If
 
+        ' 目盛りの主単位(目盛り間隔)を指定(0なら自動のまま)
+        If xMajorUnit > 0 Then axX.MajorUnit = xMajorUnit
+        If yMajorUnit > 0 Then axY.MajorUnit = yMajorUnit
+
         ' 縦軸(Y軸)が、横軸(X軸)の最小値の位置に来るように固定
         axX.Crosses = xlAxisCrossesCustom
         axX.CrossesAt = axX.MinimumScale
+
+        ' 横軸(X軸)が、縦軸(Y軸)の最小値の位置に来るように固定
+        axY.Crosses = xlAxisCrossesCustom
+        axY.CrossesAt = axY.MinimumScale
     End With
 
 End Sub
@@ -131,43 +186,75 @@ Private Sub SetAxisTitleMixedItalic(ax As Axis, labelText As String)
     End With
 End Sub
 
-Private Sub DeleteSheetIfExists(wb As Workbook, sheetName As String)
-    Dim ws As Worksheet
-    On Error Resume Next
-    Set ws = wb.Worksheets(sheetName)
-    On Error GoTo 0
-    If Not ws Is Nothing Then
-        Application.DisplayAlerts = False
-        ws.Delete
-        Application.DisplayAlerts = True
-    End If
-End Sub
-
 ' ============================================================
-' ここが「実行」ボタンで動かせる窓口マクロです(全シート・全グラフに適用)
+' ここが「実行」ボタンで動かせる窓口マクロです
+' 「重ね合わせグラフ」シート内のChartDownCombinedとChartUpCombinedの
+' 両方に、同じ設定で体裁を適用します
 ' ============================================================
-Sub ApplyChartFormatToAll()
+Sub FormatDownUpCombinedCharts()
 
     Dim ws As Worksheet
-    Dim co As ChartObject
+    Dim coDown As ChartObject
+    Dim coUp As ChartObject
+    Dim combinedSheetName As String
     Dim xLabel As String
     Dim yLabel As String
-    Dim chartCount As Long
+    Dim xNumFmtStr As String
+    Dim yNumFmtStr As String
+    Dim xMajorUnitStr As String
+    Dim yMajorUnitStr As String
+    Dim xMajorUnit As Double
+    Dim yMajorUnit As Double
 
-    xLabel = InputBox("横軸のラベルを入力してください(例: B (T))", "横軸ラベル")
+    combinedSheetName = "重ね合わせグラフ"
+
+    On Error Resume Next
+    Set ws = ThisWorkbook.Worksheets(combinedSheetName)
+    On Error GoTo 0
+    If ws Is Nothing Then
+        MsgBox "「" & combinedSheetName & "」シートが見つかりませんでした。", vbExclamation
+        Exit Sub
+    End If
+
+    On Error Resume Next
+    Set coDown = ws.ChartObjects("ChartDownCombined")
+    Set coUp = ws.ChartObjects("ChartUpCombined")
+    On Error GoTo 0
+
+    If coDown Is Nothing Or coUp Is Nothing Then
+        MsgBox "「ChartDownCombined」または「ChartUpCombined」という名前のグラフが見つかりませんでした。", vbExclamation
+        Exit Sub
+    End If
+
+    xLabel = InputBox("横軸のラベルを入力してください(例: B (T))", "横軸ラベル", "B (T)")
     If xLabel = "" Then Exit Sub
 
-    yLabel = InputBox("縦軸のラベルを入力してください(例: ρ (mΩ･cm))", "縦軸ラベル")
+    yLabel = InputBox("縦軸のラベルを入力してください(例: ρ (mΩ･cm))", "縦軸ラベル", "ρ (mΩ･cm)")
     If yLabel = "" Then Exit Sub
 
-    chartCount = 0
-    For Each ws In ThisWorkbook.Worksheets
-        For Each co In ws.ChartObjects
-            FormatScatterChart co.Chart, xLabel, yLabel
-            chartCount = chartCount + 1
-        Next co
-    Next ws
+    xNumFmtStr = InputBox("横軸の表示形式を入力してください(例: 0.0)", "横軸の表示形式", "0.0")
+    If xNumFmtStr = "" Then Exit Sub
 
-    MsgBox chartCount & "個のグラフの体裁を整えました。", vbInformation
+    yNumFmtStr = InputBox("縦軸の表示形式を入力してください(例: 0.00)", "縦軸の表示形式", "0.00")
+    If yNumFmtStr = "" Then Exit Sub
+
+    xMajorUnitStr = InputBox("横軸の目盛り間隔(主単位)を入力してください。空欄なら自動設定になります。", "横軸の目盛り間隔", "")
+    If IsNumeric(xMajorUnitStr) Then
+        xMajorUnit = CDbl(xMajorUnitStr)
+    Else
+        xMajorUnit = 0
+    End If
+
+    yMajorUnitStr = InputBox("縦軸の目盛り間隔(主単位)を入力してください。空欄なら自動設定になります。", "縦軸の目盛り間隔", "")
+    If IsNumeric(yMajorUnitStr) Then
+        yMajorUnit = CDbl(yMajorUnitStr)
+    Else
+        yMajorUnit = 0
+    End If
+
+    FormatScatterChart coDown.Chart, xLabel, yLabel, xNumFmtStr, yNumFmtStr, xMajorUnit:=xMajorUnit, yMajorUnit:=yMajorUnit
+    FormatScatterChart coUp.Chart, xLabel, yLabel, xNumFmtStr, yNumFmtStr, xMajorUnit:=xMajorUnit, yMajorUnit:=yMajorUnit
+
+    MsgBox "ChartDownCombinedとChartUpCombinedの体裁を整えました。", vbInformation
 
 End Sub
