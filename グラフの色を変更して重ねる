@@ -19,6 +19,7 @@ Sub ColorAndCombineCharts()
     Dim tempLabel As String
     Dim existingCo As ChartObject
     Dim hasChartDown As Boolean
+    Dim foundCount As Long
 
     combinedSheetName = "重ね合わせグラフ"
 
@@ -30,12 +31,27 @@ Sub ColorAndCombineCharts()
     On Error GoTo 0
 
     '========================================
-    '① 各データシートのグラフに、シート順で色を設定
+    '① 「ChartDown」グラフを持つシート数を数える
     '========================================
-    ' 1番目:黒、2番目:紫、3番目:青、4番目:水色、5番目:緑、6番目:黄色、7番目:オレンジ、8番目:赤
-    colors = Array(RGB(0, 0, 0), RGB(112, 48, 160), RGB(0, 0, 255), RGB(0, 176, 240), _
-                   RGB(0, 176, 80), RGB(255, 255, 0), RGB(255, 192, 0), RGB(255, 0, 0))
+    foundCount = 0
+    For Each ws In ThisWorkbook.Worksheets
+        On Error Resume Next
+        Set existingCo = ws.ChartObjects("ChartDown")
+        On Error GoTo 0
+        If Not existingCo Is Nothing Then foundCount = foundCount + 1
+        Set existingCo = Nothing
+    Next ws
 
+    If foundCount = 0 Then
+        MsgBox "「ChartDown」という名前のグラフが見つかりませんでした。", vbExclamation
+        Exit Sub
+    End If
+
+    colors = BuildColorArray(foundCount)
+
+    '========================================
+    '② 各データシートのグラフに、シート順で色を設定
+    '========================================
     idx = 0
     For Each ws In ThisWorkbook.Worksheets
 
@@ -48,12 +64,7 @@ Sub ColorAndCombineCharts()
 
         If hasChartDown Then
 
-            If idx > UBound(colors) Then
-                MsgBox ws.Name & " は9番目以降のシートのため、色が8色分しか用意されていません。", vbExclamation
-                Exit Sub
-            End If
-
-            clr = colors(idx)
+            clr = CLng(colors(idx))
 
             For Each co In ws.ChartObjects
                 For Each s In co.Chart.SeriesCollection
@@ -72,7 +83,7 @@ Sub ColorAndCombineCharts()
     Next ws
 
     '========================================
-    '② 下降・上昇の重ね合わせグラフを新しいシートに作成
+    '③ 下降・上昇の重ね合わせグラフを新しいシートに作成
     '========================================
     Set wsCombined = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
     wsCombined.Name = combinedSheetName
@@ -175,3 +186,87 @@ Sub ColorAndCombineCharts()
     MsgBox "色の設定と重ね合わせグラフの作成が完了しました。", vbInformation
 
 End Sub
+
+' 11色の基準色(黒→紫→濃い青→青→水色→緑→黄緑→オレンジ→ピンク→赤→濃い赤)
+Private Function AnchorColors() As Variant
+    AnchorColors = Array( _
+        RGB(0, 0, 0), _
+        RGB(112, 48, 160), _
+        RGB(0, 32, 96), _
+        RGB(0, 0, 255), _
+        RGB(0, 176, 240), _
+        RGB(0, 176, 80), _
+        RGB(146, 208, 80), _
+        RGB(255, 192, 0), _
+        RGB(255, 105, 180), _
+        RGB(255, 0, 0), _
+        RGB(139, 0, 0) _
+    )
+End Function
+
+' n個のグラフ数に応じた色配列を作る(11個まではそのまま、超えたらグラデーションで補間)
+Private Function BuildColorArray(n As Long) As Variant
+    Dim anchors As Variant
+    Dim nAnchors As Long
+    Dim result() As Long
+    Dim i As Long
+    Dim t As Double
+    Dim segCount As Long
+    Dim segIdx As Long
+    Dim segFrac As Double
+    Dim c1 As Long
+    Dim c2 As Long
+
+    anchors = AnchorColors()
+    nAnchors = UBound(anchors) - LBound(anchors) + 1
+
+    ReDim result(0 To n - 1)
+
+    If n <= nAnchors Then
+        For i = 0 To n - 1
+            result(i) = CLng(anchors(i))
+        Next i
+    Else
+        segCount = nAnchors - 1
+        For i = 0 To n - 1
+            t = (i / (n - 1)) * segCount
+            segIdx = Int(t)
+            If segIdx >= segCount Then segIdx = segCount - 1
+            segFrac = t - segIdx
+
+            c1 = CLng(anchors(segIdx))
+            c2 = CLng(anchors(segIdx + 1))
+
+            result(i) = BlendColorAvoidingYellow(c1, c2, segFrac)
+        Next i
+    End If
+
+    BuildColorArray = result
+End Function
+
+' 2色間をRGBで線形補間し、黄色っぽくなったら茶色/オリーブ寄りに補正する
+Private Function BlendColorAvoidingYellow(ByVal c1 As Long, ByVal c2 As Long, ByVal t As Double) As Long
+    Dim r1 As Long, g1 As Long, b1 As Long
+    Dim r2 As Long, g2 As Long, b2 As Long
+    Dim r As Long, g As Long, b As Long
+
+    r1 = c1 Mod 256
+    g1 = (c1 \ 256) Mod 256
+    b1 = (c1 \ 65536) Mod 256
+
+    r2 = c2 Mod 256
+    g2 = (c2 \ 256) Mod 256
+    b2 = (c2 \ 65536) Mod 256
+
+    r = r1 + (r2 - r1) * t
+    g = g1 + (g2 - g1) * t
+    b = b1 + (b2 - b1) * t
+
+    If r > 140 And g > 140 And b < 110 And Abs(r - g) < 50 Then
+        g = g * 0.65
+        b = b + 20
+        If b > 255 Then b = 255
+    End If
+
+    BlendColorAvoidingYellow = RGB(r, g, b)
+End Function
